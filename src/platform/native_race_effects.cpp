@@ -92,6 +92,12 @@ void map_memory(NativeRuntimeContext& c,PcRaceMemory& m,bool particles){
     std::memcpy(b+0x10,&o.w82e7d0,4);b[0x14]=o.scene_82e7d4;std::memcpy(b+0x18,&o.override_82e7d8,4);std::memcpy(b+0x1c,&o.w82e7dc,2);
     std::memcpy(b+0x20,&o.time_82e7e0,4);std::memcpy(b+0x24,&o.w82e7e4,4);std::memcpy(b+0x28,&o.f82e7e8,4);
     m.map(0x82e7c0u,b,s.override_82e7c0.size());
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    // Map display buffers statically so 0x41BD10 adds zero overlays and keeps the 256-entry TLB active.
+    put32(s.screen_740c8c.data(),0x44200000u);put32(s.screen_740c8c.data()+4,0x43f00000u);
+    m.map(0x95d860u,s.render_95d860.data(),s.render_95d860.size());
+    m.map_const(0x740c8cu,s.screen_740c8c.data(),8);
+#endif
     // 780140[type] / 780228[type]: the course world's run headers and per-polygon
     // lengths (43D470, inlined by 41BD50 and the smoke / gravel requests), at
     // synthetic bases; 0 for a lane not loaded.
@@ -311,9 +317,13 @@ bool native_race_effects_display(NativeRuntimeContext& c,std::uint32_t callback,
         map_memory(c,m,true);
         auto& g=r.globals();
         for(std::uint32_t k=0;k<0x240u;k+=4)put32(s.render_95d860.data()+k,g.w(0x95d860u+k));
+#if !defined(OR2_VITA) && !defined(__VITA__) && !defined(__psp2__)
+        const auto fx_mark = m.mark();
+        struct FxRelease { PcRaceMemory& m; std::size_t mark; ~FxRelease(){ m.release(mark); } } fx_rel{m, fx_mark};
         m.map(0x95d860u,s.render_95d860.data(),s.render_95d860.size());
         put32(s.screen_740c8c.data(),0x44200000u);put32(s.screen_740c8c.data()+4,0x43f00000u);
         m.map_const(0x740c8cu,s.screen_740c8c.data(),8);
+#endif
         m.put32(0x95af9cu,r.pixel_shader_95af9c());                // bootstrap 41784F: CreatePixelShader(623830)
         PcRaceService service=[&s,&r,&g](const PcRaceCall& k)->std::uint32_t{
             if(k.pc==PcParticleRenderGlobal){g.w(k.args[0])=k.args[1];return 0;}

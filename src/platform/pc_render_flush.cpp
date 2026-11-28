@@ -52,12 +52,23 @@ struct Flush {
     u32 last_decl{kCacheUnknown}, last_vs{kCacheUnknown}, last_ps{kCacheUnknown};
     u32 last_ib{kCacheUnknown}, last_vb0{kCacheUnknown}, last_stride0{kCacheUnknown};
     u32 last_decl_size{0};
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    bool world_view_valid{true};
+    bool inv_world_valid{true};
+#endif
     explicit Flush(PcFlushContext& ctx):c(ctx),d(ctx.device),g(ctx.g),mc(g.material()),px(g.pixel()),tf(g.transform()),anim(g.animation()){}
 
     // 4088F0 / 408920 / 408960 and the inline Get/compare/Set copies.
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    // VitaGlD3D9Device::set_* already deduplicates state changes; skip redundant virtual get_* calls.
+    void rs(u32 state,u32 value){d.set_render_state(state,value);}
+    void tss(u32 stage,u32 type,u32 value){d.set_texture_stage_state(stage,type,value);}
+    void samp(u32 stage,u32 type,u32 value){d.set_sampler_state(stage,type,value);}
+#else
     void rs(u32 state,u32 value){if(d.get_render_state(state)!=value)d.set_render_state(state,value);}
     void tss(u32 stage,u32 type,u32 value){if(d.get_texture_stage_state(stage,type)!=value)d.set_texture_stage_state(stage,type,value);}
     void samp(u32 stage,u32 type,u32 value){if(d.get_sampler_state(stage,type)!=value)d.set_sampler_state(stage,type,value);}
+#endif
     void vsc(u32 reg,const float* v,u32 n){d.set_vertex_shader_constant_f(reg,v,n);}
     void vsc(u32 reg,const u32 (&v)[4]){const auto f=render_state::load4(v);vsc(reg,f.data(),1);}
     void vsc_exe(u32 reg,u32 va){const Vec4 v{exe_f(va),exe_f(va+4),exe_f(va+8),exe_f(va+12)};vsc(reg,v.data(),1);}
@@ -153,6 +164,11 @@ struct Flush {
     // colour, kept in stage 3's first entry as on the PC; other stages:
     // constants 2s / 2s+1).
     void combiner_constants_40b4b0(u32 a,u32 s,u32 b){
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        // VitaGlD3D9Device ignores PS constants; avoid setting px.dirty and thrashing ps_blocks on alpha/color changes.
+        (void)a;(void)s;(void)b;
+        return;
+#else
         if(s==4u){
             auto& slot=px.stage[3].entry[0].constant_b;
             if(slot==b)return;
@@ -164,6 +180,7 @@ struct Flush {
         e.constant_a=a;e.constant_b=b;px.dirty=1;
         const auto v1=argb(a);d.set_pixel_shader_constant_f(2*s,v1.data(),1);
         const auto v2=argb(b);d.set_pixel_shader_constant_f(2*s+1,v2.data(),1);
+#endif
     }
     // 40AE80: alpha test and colour write state of a pass.
     void blend_40ae80(u32 colour_write,u32 alpha_test,u32 ref){
@@ -220,9 +237,15 @@ struct Flush {
             const auto type=tf.texture_matrix_type[s];
             const auto slot=render_state::load(tf.slot[2+s]);
             if(type==0x10000u||type==0x30000u){
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+                if(!world_view_valid){render_state::store(tf.world_view,driving::pc_d3dx_matrix_multiply(render_state::load(tf.slot[6]),render_state::load(tf.slot[0])));world_view_valid=true;}
+#endif
                 auto wv=render_state::load(tf.world_view);wv[12]=0;wv[13]=0;wv[14]=0;
                 m=driving::pc_d3dx_matrix_multiply(wv,slot);tf.texture_matrix_eye[s]=1;
             }else if(type==0x20000u){
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+                if(!world_view_valid){render_state::store(tf.world_view,driving::pc_d3dx_matrix_multiply(render_state::load(tf.slot[6]),render_state::load(tf.slot[0])));world_view_valid=true;}
+#endif
                 m=driving::pc_d3dx_matrix_multiply(render_state::load(tf.world_view),slot);tf.texture_matrix_eye[s]=1;
             }else m=slot;
             m=driving::pc_d3dx_matrix_transpose(m);
@@ -231,6 +254,13 @@ struct Flush {
     }
     // 4111C0: palette matrix constants 4*slot+0x38.
     void palette_4111c0(const M& m,u32 slot){
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        if(!inv_world_valid){
+            M inv=render_state::load(tf.inverse_world);
+            if(fast_matrix_inverse(inv,render_state::load(tf.slot[6])))render_state::store(tf.inverse_world,inv);
+            inv_world_valid=true;
+        }
+#endif
         const auto t=driving::pc_d3dx_matrix_transpose(driving::pc_d3dx_matrix_multiply(m,render_state::load(tf.inverse_world)));
         vsc(slot*4+0x38,t.data(),4);
     }
@@ -263,9 +293,16 @@ struct Flush {
     }
     // 411060: world matrix, eye and lights in object space.
     void world_411060(const M& world){
-#if !defined(OR2_VITA) && !defined(__VITA__) && !defined(__psp2__)
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        const auto wvp=driving::pc_d3dx_matrix_multiply(world,render_state::load(tf.view_projection));
+        render_state::store(tf.world_view_projection,wvp);
+        const auto wvp_t=driving::pc_d3dx_matrix_transpose(wvp);
+        vsc(0x40,wvp_t.data(),4);
+        world_view_valid=false;
+        inv_world_valid=false;
+        for(u32 s=0;s<4;++s)if(tf.texture_matrix_eye[s])texture_matrix_411230(tf.texture_matrix_mode[s],s);
+#else
         OR2_PERF_ZONE("411060 world matrix");
-#endif
         render_state::store(tf.world_view,driving::pc_d3dx_matrix_multiply(world,render_state::load(tf.slot[0])));
         const auto wvp=driving::pc_d3dx_matrix_multiply(world,render_state::load(tf.view_projection));
         render_state::store(tf.world_view_projection,wvp);
@@ -289,6 +326,7 @@ struct Flush {
             }
         }
         for(u32 s=0;s<4;++s)if(tf.texture_matrix_eye[s])texture_matrix_411230(tf.texture_matrix_mode[s],s);
+#endif
     }
     // 408A80: environment matrix = inverse view * environment base, column 2 negated.
     void environment_408a80(){
@@ -333,31 +371,18 @@ struct Flush {
         float m[18];
         if(std::size_t(record)+0x48>system.size())Bytes::out_of_view(record,0x48,system.size());
         std::memcpy(m,system.data()+record,0x48);
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        (void)ambient_pass;
+        float col3[12];
+        std::memcpy(col3 + 0, m + 0, 16);
+        std::memcpy(col3 + 4, m + 4, 16);
+        std::memcpy(col3 + 8, m + 12, 16);
+        vsc(0x12, col3, 3);
+        g.stack_410dd0[3] = m[16];
+#else
         vsc(0x12,m+0,1);vsc(0x13,m+4,1);vsc(0x14,m+12,1);
         // Stack vector [esp+0xC..0x18]: w = power bits; xyz from the last lit light.
         Vec4 v=g.stack_410dd0;v[3]=m[16];
-#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
-        for(std::int32_t k=4;k>=0;--k){
-            if(!tf.light_enabled[k])continue;
-            const auto& l=tf.light[k];
-            v[0]=f32(l.specular[0])*m[8];v[1]=m[9]*f32(l.specular[1]);v[2]=f32(l.specular[2])*m[10];
-            vsc(0x20+u32(k),v.data(),1);
-        }
-        g.stack_410dd0=v;
-        if(ambient_pass){
-            const auto& l0=tf.light[0];
-            const Vec4 v1{f32(l0.diffuse[0])*m[0],f32(l0.diffuse[1])*m[1],f32(l0.diffuse[2])*m[2],m[3]};
-            const Vec4 v2{f32(tf.ambient_lit[0])*m[4]+m[12],f32(tf.ambient_lit[1])*m[5]+m[13],
-                          f32(tf.ambient_lit[2])*m[6]+m[14],0.f};
-            d.set_pixel_shader_constant_f(0,v1.data(),1);
-            d.set_pixel_shader_constant_f(1,v2.data(),1);
-            d.set_pixel_shader_constant_f(2,v.data(),1);
-        }
-        const float alpha=((m[17]+1.0f)*0.25f)*f32(px.alpha_scale)*255.0f;
-        std::int32_t a8i = std::int32_t(std::lrintf(alpha));
-        u32 a8 = (a8i < 1) ? 1u : (a8i > 255 ? 255u : u32(a8i));
-        combiner_constants_40b4b0(0,4,a8<<24);
-#else
         for(std::int32_t k=4;k>=0;--k){
             if(!tf.light_enabled[k])continue;
             const auto& l=tf.light[k];
@@ -542,15 +567,40 @@ struct Flush {
             if(exe_u(table+k*12)==key&&(!key2||exe_u(table+k*12+4)==*key2)){append_fragment(out,exe_u(table+k*12+8));return;}
     }
     void pixel_shader_40b200(){
-        std::array<std::uint8_t,0x108> block;
-        std::memcpy(block.data(),&px.block,0x108);
-        // A block hashed recently: its Adler-32 (the draws reuse a few blocks).
+        const auto* raw = reinterpret_cast<const std::uint8_t*>(&px.block);
         u32 hash=0;bool known=false;
         const u32 key_slots = px.block.slots;
         const u32 key_bound = px.block.bound_mask;
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        // Direct-mapped probe first (O(1) hit for the ~16-24 active scene materials).
+        const u32 probe = (key_slots ^ (key_bound * 2654435761u) ^ px.block.colour_op[0] ^ (px.block.alpha_op[0] >> 8)) & 31u;
+        {
+            const auto& b = g.ps_blocks[probe];
+            if (b.valid && std::memcmp(b.block.data(), raw, 0x108) == 0) {
+                hash = b.hash; known = true;
+            }
+        }
+        if (!known) {
+            for (const auto& b : g.ps_blocks) {
+                if (!b.valid) continue;
+                u32 b_slots, b_bound;
+                std::memcpy(&b_slots, b.block.data() + offsetof(render_state::CombinerBlock, slots), 4);
+                std::memcpy(&b_bound, b.block.data() + offsetof(render_state::CombinerBlock, bound_mask), 4);
+                if (b_slots == key_slots && b_bound == key_bound && std::memcmp(b.block.data(), raw, 0x108) == 0) {
+                    hash = b.hash; known = true; break;
+                }
+            }
+        }
+        if (!known) {
+            hash = pc_adler32_43a6f0(raw, 0x108);
+            auto& b = g.ps_blocks[probe];
+            std::memcpy(b.block.data(), raw, 0x108); b.hash = hash; b.valid = true;
+        }
+#else
+        std::array<std::uint8_t,0x108> block;
+        std::memcpy(block.data(),raw,0x108);
         for(const auto& b:g.ps_blocks){
             if(!b.valid)continue;
-            // Fast 8-byte pre-filter on slots + bound_mask before 264-byte compare
             u32 b_slots, b_bound;
             std::memcpy(&b_slots, b.block.data() + offsetof(render_state::CombinerBlock, slots), 4);
             std::memcpy(&b_bound, b.block.data() + offsetof(render_state::CombinerBlock, bound_mask), 4);
@@ -563,6 +613,7 @@ struct Flush {
             auto& b=g.ps_blocks[g.ps_block_next];g.ps_block_next=(g.ps_block_next+1u)%u32(g.ps_blocks.size());
             b.block=block;b.hash=hash;b.valid=true;
         }
+#endif
         auto& shader=g.shader();
         for(const auto& p:g.pixel_shaders_95aeec)if(p.hash==hash){shader.pixel_shader=p.shader;return;}
         auto& b=px.block;
@@ -780,7 +831,9 @@ struct Flush {
                 mc.texture_key[s]=key;
                 d.set_texture(s,texture);
             }
+#if !defined(OR2_VITA) && !defined(__VITA__) && !defined(__psp2__)
             samp(s,d3d9::SAMP_MIPMAPLODBIAS,layer.lod_bias);
+#endif
             if(const auto changed=mc.layer_flags[s]^layer.flags){
                 mc.layer_flags[s]=layer.flags;
                 texture_stage_409430(changed,s,layer.flags,&layer);
@@ -911,24 +964,12 @@ struct Flush {
     }
 #if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
     struct PrecomputedWorld {
-        M world_view;
         M wvp;
         M wvp_t;
-        M inv_world;
-        bool inv_ok;
-        Vec4 eye_obj;
-        Vec4 light_dir[5];
-        Vec4 light_pos[5];
     };
     struct PrecomputeWorldBatch {
         const std::array<std::uint8_t, 64>* matrices;
-        M view;
         M view_proj;
-        std::array<float, 3> eye;
-        bool light_enabled[5];
-        u32 light_type[5];
-        std::array<float, 3> light_dir[5];
-        std::array<float, 3> light_pos[5];
         PrecomputedWorld* out;
     };
     static void precompute_world_worker(std::uint32_t begin, std::uint32_t end, std::uint32_t /*worker_idx*/, void* user_data) {
@@ -937,61 +978,15 @@ struct Flush {
             M world{};
             std::memcpy(world.data(), b->matrices[i].data(), 64);
             auto& dst = b->out[i];
-            dst.world_view = driving::pc_d3dx_matrix_multiply(world, b->view);
             dst.wvp = driving::pc_d3dx_matrix_multiply(world, b->view_proj);
             dst.wvp_t = driving::pc_d3dx_matrix_transpose(dst.wvp);
-            M inv{};
-            dst.inv_ok = fast_matrix_inverse(inv, world);
-            if (dst.inv_ok) {
-                dst.inv_world = inv;
-                const auto e = driving::pc_d3dx_vec3_transform_coord(b->eye, inv);
-                dst.eye_obj = {e[0], e[1], e[2], 0.f};
-                for (u32 k = 0; k < 5; ++k) {
-                    if (!b->light_enabled[k]) continue;
-                    if (b->light_type[k] != 1u) {
-                        auto d = driving::pc_d3dx_vec3_transform_normal(b->light_dir[k], inv);
-                        d = driving::pc_d3dx_vec3_normalize(d);
-                        dst.light_dir[k] = {d[0], d[1], d[2], 0.f};
-                    }
-                    if (b->light_type[k] != 3u) {
-                        const auto p = driving::pc_d3dx_vec3_transform_coord(b->light_pos[k], inv);
-                        dst.light_pos[k] = {p[0], p[1], p[2], 0.f};
-                    }
-                }
-            }
         }
     }
     void apply_precomputed_world(const PrecomputedWorld& pw) {
-        render_state::store(tf.world_view, pw.world_view);
         render_state::store(tf.world_view_projection, pw.wvp);
         vsc(0x40, pw.wvp_t.data(), 4);
-        if (pw.inv_ok) {
-            render_state::store(tf.inverse_world, pw.inv_world);
-            vsc(0x11, pw.eye_obj.data(), 1);
-            for (u32 k = 0; k < 5; ++k) {
-                if (!tf.light_enabled[k]) continue;
-                const auto& l = tf.light[k];
-                if (l.type != 1u) vsc(0x25 + k, pw.light_dir[k].data(), 1);
-                if (l.type != 3u) vsc(0x27 + k, pw.light_pos[k].data(), 1);
-            }
-        } else {
-            const auto inv_world = render_state::load(tf.inverse_world);
-            const auto eye = driving::pc_d3dx_vec3_transform_coord({f32(tf.eye[0]), f32(tf.eye[1]), f32(tf.eye[2])}, inv_world);
-            const Vec4 e4{eye[0], eye[1], eye[2], 0.f}; vsc(0x11, e4.data(), 1);
-            for (u32 k = 0; k < 5; ++k) {
-                if (!tf.light_enabled[k]) continue;
-                const auto& l = tf.light[k];
-                if (l.type != 1u) {
-                    auto dir = driving::pc_d3dx_vec3_transform_normal({f32(l.direction[0]), f32(l.direction[1]), f32(l.direction[2])}, inv_world);
-                    dir = driving::pc_d3dx_vec3_normalize(dir);
-                    const Vec4 v{dir[0], dir[1], dir[2], 0.f}; vsc(0x25 + k, v.data(), 1);
-                }
-                if (l.type != 3u) {
-                    const auto pos = driving::pc_d3dx_vec3_transform_coord({f32(l.position[0]), f32(l.position[1]), f32(l.position[2])}, inv_world);
-                    const Vec4 v{pos[0], pos[1], pos[2], 0.f}; vsc(0x27 + k, v.data(), 1);
-                }
-            }
-        }
+        world_view_valid = false;
+        inv_world_valid = false;
         for (u32 s = 0; s < 4; ++s) if (tf.texture_matrix_eye[s]) texture_matrix_411230(tf.texture_matrix_mode[s], s);
     }
 #endif
@@ -1007,22 +1002,14 @@ struct Flush {
 #if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
         static std::vector<PrecomputedWorld> s_precomp;
         u32 precomp_count = 0;
-        if (q.matrix_count >= 12u && q.matrix_count <= q.matrices.size() && outrun::vita_jobs::is_initialized()) {
+        if (q.matrix_count >= 6u && q.matrix_count <= q.matrices.size() && outrun::vita_jobs::is_initialized()) {
             precomp_count = q.matrix_count;
             if (s_precomp.size() < precomp_count) s_precomp.resize(precomp_count);
             PrecomputeWorldBatch batch{};
             batch.matrices = q.matrices.data();
-            batch.view = render_state::load(tf.slot[0]);
             batch.view_proj = render_state::load(tf.view_projection);
-            batch.eye = {f32(tf.eye[0]), f32(tf.eye[1]), f32(tf.eye[2])};
-            for (u32 k = 0; k < 5; ++k) {
-                batch.light_enabled[k] = (tf.light_enabled[k] != 0);
-                batch.light_type[k] = tf.light[k].type;
-                batch.light_dir[k] = {f32(tf.light[k].direction[0]), f32(tf.light[k].direction[1]), f32(tf.light[k].direction[2])};
-                batch.light_pos[k] = {f32(tf.light[k].position[0]), f32(tf.light[k].position[1]), f32(tf.light[k].position[2])};
-            }
             batch.out = s_precomp.data();
-            outrun::vita_jobs::parallel_for(precomp_count, 4u, precompute_world_worker, &batch);
+            outrun::vita_jobs::parallel_for(precomp_count, 3u, precompute_world_worker, &batch);
         }
 #endif
         auto load_matrices=[&](const DrawEntry& e){
@@ -1282,12 +1269,14 @@ void render_environment_40d840(PcFlushContext& c,std::int32_t env,std::uint8_t f
     Flush f(c);
     const auto e=std::uint32_t(env);
     f.env_fog_40d870(t.fog_7d3a10.sub(e*0x1c,0x1c),t.pixel_fog_740c88!=0);
+#if !defined(OR2_VITA) && !defined(__VITA__) && !defined(__psp2__)
     auto light=[&](std::uint32_t address){return t.lights_899b98.sub(address-0x899b98u,0xa0);};
     f.env_colours_40dd70(light(0x899b98+e*0xa0));
     f.lights_reset_410740();
     f.env_light(0,light(0x899b98+e*0xa0));
     f.env_light(1,light(0x89a138+e*0x140));f.env_light(2,light(0x89a1d8+e*0x140));
     f.env_light(3,light(0x899d78+e*0x140));f.env_light(4,light(0x899e18+e*0x140));
+#endif
 }
 void render_lights_reset_410740(PcFlushContext& c){Flush f(c);f.lights_reset_410740();}
 void render_light_ambient_410710(PcFlushContext& c,const std::array<float,4>& v){

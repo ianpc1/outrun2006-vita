@@ -65,6 +65,8 @@ extern bool g_capture_display_cb;
 // Captured frame: every callback (no threshold) summed per pc; dumped once at frame end.
 void cb_accum(char kind, std::uint32_t pc, std::uint32_t us);
 void cb_dump();
+// Per-window (60 frames) translated x86 function profiler (active only when g_sd_logs_enabled).
+void tr_accum(std::uint32_t pc, std::uint32_t us);
 
 void set_current_zone(const std::string& zone);
 void set_current_zone(const char* zone);

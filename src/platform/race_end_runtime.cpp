@@ -298,9 +298,10 @@ template<class F> bool run_end(NativeRuntimeContext& c,F&& body,driving::PcMatri
     m.map(GadPubState::Data2Base,hud.gad.data2.data(),hud.gad.data2.size());
     // 7F2560..7F26E0: the mission result block of the NAVI module (498670 variant 2, 45BF30).
     m.map(0x7f2560u,hud.navi.g7f1900.data()+(0x7f2560u-0x7f1900u),0x180u);
-    // Racer ranking records (80FB20) and the names they point at (Races.bin,
-    // EXE defaults).
+    // Racer ranking records (80FB20), racer records (80FB00 at 5D000000, whose +78 names
+    // 476760 stores into 80FB20 +18), and Races.bin / EXE defaults.
     if(!c.mission.racers.table_80fb20.empty())m.map_const(RacerTableBase,c.mission.racers.table_80fb20.data(),c.mission.racers.table_80fb20.size());
+    if(!c.mission.racers.racers_80fb00.empty())m.map_const(0x5d000000u,c.mission.racers.racers_80fb00.data(),c.mission.racers.racers_80fb00.size());
     if(!c.mission.races_relocated.empty())m.map_const(NativeRacesBlobBase,c.mission.races_relocated.data(),c.mission.races_relocated.size());
     native_race_attack_map(c,m);   // variant 9: 686254.. and RaceAttack.bin (racer names)
     constexpr std::uint32_t Event36=0x5e000000u;           // [7B17E8] (4035F0)

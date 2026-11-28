@@ -408,6 +408,12 @@ void VitaGlD3D9Device::end_frame_gl() {
 
 void VitaGlD3D9Device::set_vertex_shader_constant_f(std::uint32_t start, const float* data, std::uint32_t vec4_count) {
     if (!data || !vec4_count) return;
+    if (async_recording_) {
+        const std::uint32_t end = start + vec4_count;
+        const bool touches_col = (start <= 20u && end > 18u);
+        const bool touches_mat = (start <= 95u && end > 64u);
+        if (!touches_col && !touches_mat) return;
+    }
     bool any_changed = false;
     bool wvp_changed = false;
     bool col_changed = false;
@@ -547,6 +553,7 @@ void VitaGlD3D9Device::set_texture(std::uint32_t stage_idx, std::uint32_t tex) {
 }
 
 void VitaGlD3D9Device::set_sampler_state(std::uint32_t stage_idx, std::uint32_t type, std::uint32_t value) {
+    if (async_recording_ && (stage_idx >= 2u || (type != 1u && type != 2u && type != 5u && type != 6u))) return;
     if (stage_idx < sampler.size() && type < sampler[0].size() && sampler[stage_idx][type] == value) return;
     PcSoftD3D9Device::set_sampler_state(stage_idx, type, value);
     if (async_recording_) {

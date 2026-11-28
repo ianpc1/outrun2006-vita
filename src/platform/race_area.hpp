@@ -48,7 +48,7 @@ public:
     std::uint8_t* at_slow(std::uint32_t a,std::size_t n,bool write=false) const;
     inline std::uint8_t* at(std::uint32_t a,std::size_t n,bool write=false) const {
         if(__builtin_expect(!dirty_&&n>0u&&(regions_.size()==built_||std::uint64_t(a)+n<=overlay_lo_||std::uint64_t(a)>=overlay_hi_),1)){
-            const auto& e=tlb_[(a>>10)&63u];
+            const auto& e=tlb_[(a>>10)&255u];
             if(__builtin_expect(a>=e.lo&&a<e.hi&&n<=(e.hi-a)&&(!write||e.writable),1))
                 return e.data+(a-e.base);
         }
@@ -107,7 +107,7 @@ private:
     mutable std::array<Built,4> cache_{};
     mutable std::size_t cache_next_{};
     struct TlbEntry { std::uint32_t lo{1u},hi{0u},base{0u},writable{0u}; std::uint8_t* data{nullptr}; };
-    mutable std::array<TlbEntry,64> tlb_{};
+    mutable std::array<TlbEntry,256> tlb_{};
     void clear_tlb() const {for(auto& e:tlb_)e.hi=0u;}
 };
 // One call of a PC function outside the ported module (or a render leaf).

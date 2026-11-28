@@ -77,6 +77,33 @@ set(VITA_SOURCES
     "${OR2_ROOT}/src/ports/pecompact_memory.cpp"
 )
 
+set_source_files_properties(
+    source/vita_gl_d3d9.cpp
+    source/vita_gl_display.cpp
+    "${OR2_ROOT}/src/platform/race_area.cpp"
+    "${OR2_ROOT}/src/platform/race_traffic.cpp"
+    "${OR2_ROOT}/src/platform/race_traffic_runtime.cpp"
+    "${OR2_ROOT}/src/platform/race_manager.cpp"
+    "${OR2_ROOT}/src/platform/race_player_car.cpp"
+    "${OR2_ROOT}/src/platform/pc_render_flush.cpp"
+    "${OR2_ROOT}/src/platform/pc_render_queue.cpp"
+    "${OR2_ROOT}/src/platform/pc_scene_renderer.cpp"
+    "${OR2_ROOT}/src/platform/pc_sprite_2d.cpp"
+    "${OR2_ROOT}/src/platform/vehicle_model_draw.cpp"
+    "${OR2_ROOT}/src/platform/race_robots.cpp"
+    "${OR2_ROOT}/src/platform/race_robots_runtime.cpp"
+    "${OR2_ROOT}/src/platform/rob_motion.cpp"
+    "${OR2_ROOT}/src/platform/rob_motion_engine.cpp"
+    "${OR2_ROOT}/src/platform/rob_osage.cpp"
+    "${OR2_ROOT}/src/platform/race_particles.cpp"
+    "${OR2_ROOT}/src/platform/race_particles_draw.cpp"
+    "${OR2_ROOT}/src/platform/race_particles_cars.cpp"
+    "${OR2_ROOT}/src/platform/native_race_effects.cpp"
+    "${OR2_ROOT}/src/platform/race_hud_navi.cpp"
+    "${OR2_ROOT}/src/platform/race_hud_runtime.cpp"
+    PROPERTIES COMPILE_OPTIONS "-O3"
+)
+
 add_executable(outrun2006_vita
     ${VITA_SOURCES}
     ${OR2_ENGINE_SOURCES}

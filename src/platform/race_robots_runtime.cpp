@@ -181,9 +181,8 @@ bool run(NativeRuntimeContext& c,std::uint32_t work,driving::PcMatrixStack& matr
                 render_object_morph_405450(q,a[0],a[1],std::int32_t(a[2]),a[3],std::int32_t(a[4]));return 0u;
             case 0x405580u:{
                 if(a[0]!=0xffffffffu&&(a[0]>>16)<0x223u)(void)native_race_bank_ensure(c,rr,a[0]>>16);
-                std::vector<std::uint8_t> palette(std::size_t(a[5])*64u);
-                for(std::size_t i=0;i<palette.size();++i)palette[i]=r.memory.u8(a[4]+std::uint32_t(i));
-                render_object_palette_405580(q,a[0],std::int32_t(a[1]),a[2],std::int32_t(a[3]),palette.data(),a[5]);return 0u;}
+                const std::size_t bytes=std::size_t(a[5])*64u;
+                render_object_palette_405580(q,a[0],std::int32_t(a[1]),a[2],std::int32_t(a[3]),bytes?r.memory.at(a[4],bytes):nullptr,a[5]);return 0u;}
             case 0x406800u:q.morph_weight_95aecc=a[0];return 0u;
             case 0x4044f0u:render_pass_record_4044f0(fl.g,a[0],a[1],a[2],a[3],a[4]);return 0u;
             case 0x404540u:render_pass_defaults_404540(fl.g,rr.frame().layer_7d25f0);return 0u;

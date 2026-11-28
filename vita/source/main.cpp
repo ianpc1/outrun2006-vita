@@ -178,9 +178,7 @@ public:
     bool draw()override{
         outrun::vita_profile::set_current_zone(resolve_current_zone(context_));
 #if defined(__VITA__) || defined(__psp2__) || defined(OR2_VITA)
-        const std::uint32_t m = context_.mode_state.current;
-        const bool is_menu = (m == 0u || m == 10u || m == 12u || m == 32u || m == 36u);
-        apply_vita_frame_rate(is_menu ? g_vita_menu_fps : 30u);
+        apply_vita_frame_rate(g_vita_menu_fps);
 #endif
         const auto result=outrun::ps5_runtime::ps5_renderer_draw(r_);
 #if defined(OR2_PS5_VULKAN) && defined(OR2_PS5_MENU_TRACE)

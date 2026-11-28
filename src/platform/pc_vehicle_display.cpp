@@ -76,7 +76,12 @@ void vehicle_display_46c140(PcVehicleDisplayContext& c,Bytes car){
     PcVehicleModelDraw in{};
     in.car=car;in.model=std::int32_t(car.i8(0x11));in.variant=0;in.body_82e7f0=c.body_82e7f0;
     in.game_mode_78026c=c.game_mode_78026c;in.scene_82e7d4=c.scene_82e7d4;
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    static std::vector<PcVehicleDrawCall> calls;
+    calls.clear();
+#else
     std::vector<PcVehicleDrawCall> calls;
+#endif
     vehicle_model_draw_46ae70(in,c.matrices,calls);
     vehicle_draw_calls_execute(c,calls);
     driving::pc_matrix_pop(c.matrices);
@@ -88,13 +93,6 @@ driving::X87 x87_sin(float v){return driving::x87_sin(driving::X87(v));} // 4493
 }
 void vehicle_race_display_46bd30(PcVehicleDisplayContext& c,PcRaceCarDisplayState& st,const PcRaceCarDisplayInputs& in,
     Bytes car,const std::function<void(std::uint32_t)>& unported){
-    const bool is_player = (car.size() > 0x5c && car.u32(0x5c) == 0);
-    if (!is_player && car.size() >= 0x20) {
-        const float cx = car.f32(0x14), cy = car.f32(0x18), cz = car.f32(0x1c);
-        const float* vm = reinterpret_cast<const float*>(c.queue.view.view_95d860.data());
-        const float vz = cx * vm[2] + cy * vm[6] + cz * vm[10] + vm[14];
-        if (vz > 6.0f) return; // Culled: behind camera
-    }
     Bytes sun=c.environment.lights_899b98.sub(0x899cd8u-0x899b98u,0xa0);
     const float brightness=car.f32(0x58);
     for(unsigned k=0;k<16;++k)st.diffuse_7f944c[k]=sun.u8(8+k);
@@ -125,7 +123,12 @@ void vehicle_race_display_46bd30(PcVehicleDisplayContext& c,PcRaceCarDisplayStat
     PcRaceModelDraw draw{};
     draw.car=car;draw.model=std::int32_t(car.i8(0x11));draw.variant=0;draw.body_82e7f0=c.body_82e7f0;
     draw.game_mode_78026c=c.game_mode_78026c;draw.scene_82e7d4=c.scene_82e7d4;
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    static std::vector<PcVehicleDrawCall> calls;
+    calls.clear();
+#else
     std::vector<PcVehicleDrawCall> calls;
+#endif
     vehicle_race_model_draw_469600(draw,c.matrices,calls);
     c.unported=unported;
     vehicle_draw_calls_execute(c,calls);

@@ -9,6 +9,9 @@
 #include "driving/pc_camera.hpp"
 #include "driving/pc_x87.hpp"
 #include "platform/frontend_profiles.hpp"
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+#include "vita_profiler.hpp"
+#endif
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -345,6 +348,10 @@ std::uint32_t translated_call_list(PcRaceMemory& m,const PcRaceService& service,
     c.fs_base=module.fs_base;
     c.esp=esp;c.eax=regs.eax;c.ecx=regs.ecx;c.edx=regs.edx;c.ebx=regs.ebx;c.esi=regs.esi;c.edi=regs.edi;
     active.push_back(&c);
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    const bool prof_tr = outrun::vita_profile::g_sd_logs_enabled && active.size() == 1u;
+    const std::uint32_t prof_t0 = prof_tr ? outrun::vita_profile::vita_time_us() : 0u;
+#endif
     auto finish=[&]{
         if(module.matrices)matrices_in(s);
         active.pop_back();lookup_module=previous_lookup;m.release(mark);};
@@ -359,6 +366,9 @@ std::uint32_t translated_call_list(PcRaceMemory& m,const PcRaceService& service,
         }
         finish();throw;}
     finish();
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    if(prof_tr)outrun::vita_profile::tr_accum(pc, outrun::vita_profile::vita_time_us() - prof_t0);
+#endif
     if(c.esp!=esp+4u&&c.esp!=esp+4u+4u*std::uint32_t(list.size()))throw std::runtime_error("translated call "+hex(pc)+": stack not balanced");   // cdecl, or stdcall popping its arguments
     return c.eax;
 }

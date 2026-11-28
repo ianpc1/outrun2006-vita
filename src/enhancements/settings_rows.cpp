@@ -39,9 +39,6 @@ std::vector<Option> available(const VideoBackend& b){
     return o;
 }
 const char* label(Option o){
-#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
-    if(o==Option::FrameRate)return "MENU FRAME RATE";
-#endif
     return o==Option::Aspect?"ASPECT RATIO":o==Option::Resolution?"RESOLUTION":o==Option::FrameRate?"FRAME RATE":"ANTI-ALIASING";
 }
 // The choices of a row and the index of the edited value among them.

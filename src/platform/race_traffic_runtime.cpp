@@ -98,6 +98,7 @@ void racers_out(NativeRuntimeContext& c,NativeRaceTraffic& t){
 }
 #if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
 std::uint64_t g_last_traffic_sig = 0;
+bool g_traffic_events_dirty = true;
 #endif
 void map_memory(NativeRuntimeContext& c,NativeRaceTraffic& t){
 #if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
@@ -232,11 +233,15 @@ void ensure_traffic_memory(NativeRuntimeContext& c, NativeRaceTraffic& t, bool r
                 put32(t.cells_84d6c0.data() + l * 4u, area.dynamics[l].payload);
                 put32(t.cells_84d6c0.data() + 0xcu + l * 4u, area.placements[l].handle);
             }
-            mirror_events(c, t);
+            if (g_traffic_events_dirty) {
+                mirror_events(c, t);
+                g_traffic_events_dirty = false;
+            }
         }
     } else {
         map_memory(c, t);
         g_last_traffic_sig = tsig;
+        g_traffic_events_dirty = false;
     }
 }
 #endif
@@ -933,15 +938,36 @@ bool native_race_traffic_hook(NativeRuntimeContext& c,std::uint32_t pc,driving::
         t.objects_latched=false;t.object_fault=0;t.object_error.clear();t.object_draws.clear();
         t.state=PcTrafficState{};
         return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_init_47dac0(ctx);}),true;
-    case 0x47ec00u:++t.controls;return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_control_47ec00(ctx);},true),true;
+    case 0x47ec00u:
+        ++t.controls;
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        g_traffic_events_dirty = true;
+#endif
+        (void)run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_control_47ec00(ctx);},true);
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        g_traffic_events_dirty = true;
+#endif
+        return true;
     case 0x47dc00u:++t.destroys;return true;   // 47DC00 destroy: 47D970 [80FB28] = 0 (the race manager binding does it)
     // variant 9 (race_variant_owners): 47D8B0 the racers set up by 47CF40 put on the course, 4B0330
-    case 0x47d8b0u:return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_spawn_47d8b0(ctx);});
-    case 0x4b0330u:return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_mark_4b0330(ctx);});
+    case 0x47d8b0u:
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        g_traffic_events_dirty = true;
+#endif
+        return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_spawn_47d8b0(ctx);});
+    case 0x4b0330u:
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        g_traffic_events_dirty = true;
+#endif
+        return run_traffic(c,matrices,[](PcRaceContext& ctx){traffic_mark_4b0330(ctx);});
     default:return false;
     }
 }
 bool native_race_score(NativeRuntimeContext& c,driving::PcMatrixStack& matrices,std::uint32_t pc,std::uint32_t arg){
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    // Course object visibility (0x4F0E40) only needs 30 Hz during active racing.
+    if (pc == 0x4f0e40u && c.mode_state.current == 0x10u && (c.frame_state.frame_counter_95af0c & 1u)) return true;
+#endif
     auto& t=native_race_traffic(c);
     if(t.score_latched){++t.score_skipped;return false;}
     ++t.score_runs;
@@ -1069,7 +1095,15 @@ bool native_race_traffic_object_invoke(NativeRuntimeContext& c,std::uint32_t cal
         bool near_car = false;
         const auto& pl_buf = c.event_function36.car_select.car_799d18;
         const auto& ai_buf = c.race.manager.car_works_7815a0;
-        for (std::uint32_t i = 0; i < count; ++i) {
+        {
+            float pcx, pcy, pcz;
+            std::memcpy(&pcx, pl_buf.data() + 0xd28u, 4); std::memcpy(&pcy, pl_buf.data() + 0xd2cu, 4); std::memcpy(&pcz, pl_buf.data() + 0xd30u, 4);
+            const float pdx = px - pcx, pdy = py - pcy, pdz = pz - pcz;
+            const float pdist2 = pdx * pdx + pdy * pdy + pdz * pdz;
+            if (pdist2 > 625.0f && ((c.frame_state.frame_counter_95af0c ^ ev) & 1u)) return true; // shortcut: stagger far prop AI-car checks at 30 Hz on Vita
+            if (pdist2 <= 225.0f) { near_car = true; }
+        }
+        for (std::uint32_t i = 1; !near_car && i < count; ++i) {
             const auto& sl = c.event_state.slots[8u + i];
             if ((sl.flags & 3u) != 2u) continue;
             const std::uint8_t* cb = nullptr;
@@ -1101,12 +1135,50 @@ bool native_race_objects_display(NativeRuntimeContext& c,PcSceneRenderer& r,std:
 #if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
     if (work >= NativeRaceTraffic::ObjectWorkBase &&
         work + 0x70u <= NativeRaceTraffic::ObjectWorkBase + t.object_works.size()) {
-        const std::uint8_t* w = t.object_works.data() + (work - NativeRaceTraffic::ObjectWorkBase);
+        std::uint8_t* w = t.object_works.data() + (work - NativeRaceTraffic::ObjectWorkBase);
         const std::uint8_t fl = w[0x54u];
         if (callback == 0x4a8a90u) {
             if (get32(w + 0x5cu) != 0x38u && ((fl & 2u) || !(fl & 1u))) return true;
+            const std::uint32_t id = get32(w + 0x64u);
+            if (id != 0xffffffffu && native_race_bank_ensure(c, r, id >> 16)) {
+                auto& q = r.queue_context();
+                driving::pc_matrix_push(q.matrices);
+                std::memcpy(q.matrices.current().data(), w, 64);
+                if (id == 0x1ee0001u || id == 0x1ee000du) {
+                    const float two = 2.0f; std::memcpy(w + 0x50u, &two, 4);
+                    std::array<float, 16> s{2.f,0,0,0, 0,2.f,0,0, 0,0,2.f,0, 0,0,0,1.f};
+                    driving::pc_matrix_multiply_current(q.matrices, driving::Bytes(reinterpret_cast<std::uint8_t*>(s.data()), 64));
+                } else if (id == 0x1ee0004u) {
+                    const float q3 = 0.75f; std::memcpy(w + 0x50u, &q3, 4);
+                    std::array<float, 16> s{0.75f,0,0,0, 0,0.75f,0,0, 0,0,0.75f,0, 0,0,0,1.f};
+                    driving::pc_matrix_multiply_current(q.matrices, driving::Bytes(reinterpret_cast<std::uint8_t*>(s.data()), 64));
+                }
+                const auto saved_lod = q.lod_threshold_8999b8;
+                q.lod_threshold_8999b8 = (id == 0x570021u) ? 9 : 8;
+                render_object_405360(q, id, 0, driving::Bytes(nullptr, 0), 0u, -1, 0);
+                q.lod_threshold_8999b8 = saved_lod;
+                driving::pc_matrix_pop(q.matrices);
+            }
+            ++t.object_displays;
+            return true;
         } else if (callback == 0x4a9030u) {
-            if ((fl & 2u) || !(fl & 1u) || get32(w + 0x60u) == 0xffffffffu) return true;
+            const std::uint32_t sid = get32(w + 0x60u);
+            if ((fl & 2u) || !(fl & 1u) || sid == 0xffffffffu) return true;
+            if (native_race_bank_ensure(c, r, sid >> 16)) {
+                auto& q = r.queue_context();
+                driving::pc_matrix_push(q.matrices);
+                std::memcpy(q.matrices.current().data(), w, 64);
+                const std::uint32_t id = get32(w + 0x64u);
+                if (id == 0x1ee0001u || id == 0x1ee000du) {
+                    const float two = 2.0f; std::memcpy(w + 0x50u, &two, 4);
+                    std::array<float, 16> s{2.f,0,0,0, 0,2.f,0,0, 0,0,2.f,0, 0,0,0,1.f};
+                    driving::pc_matrix_multiply_current(q.matrices, driving::Bytes(reinterpret_cast<std::uint8_t*>(s.data()), 64));
+                }
+                render_object_405360(q, sid, 1, driving::Bytes(nullptr, 0), 0u, -1, 0);
+                driving::pc_matrix_pop(q.matrices);
+            }
+            ++t.object_displays;
+            return true;
         } else if (callback == 0x4a9df0u) {
             if ((fl & 2u) || !(fl & 1u)) return true;
         }
@@ -1401,7 +1473,23 @@ bool native_race_traffic_car_invoke(NativeRuntimeContext& c,std::uint32_t callba
     const std::uint32_t work=c.event_state.slots[event].work_token;
     auto& t=native_race_traffic(c);
     if(callback!=0x47e780u){++t.car_inits;run_traffic(c,matrices,[&](PcRaceContext& ctx){traffic_car_init(ctx,callback,work);});}
-    else{++t.car_controls;run_traffic(c,matrices,[&](PcRaceContext& ctx){traffic_car_control_47e780(ctx,work);},true);}
+    else{
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+        // shortcut: update far traffic/rival cars (>65m from player) at staggered 30 Hz during active race; revert if Core 2 parallelizes traffic.
+        if (c.mode_state.current == 0x10u && ((c.frame_state.frame_counter_95af0c ^ event) & 1u) &&
+            work >= NativeRaceManager::CarWorkBase &&
+            work + 0x20u <= NativeRaceManager::CarWorkBase + c.race.manager.car_works_7815a0.size()) {
+            const std::uint8_t* pl = c.event_function36.car_select.car_799d18.data();
+            const std::uint8_t* ai = c.race.manager.car_works_7815a0.data() + (work - NativeRaceManager::CarWorkBase);
+            float px, py, pz, cx, cy, cz;
+            std::memcpy(&px, pl + 0x14u, 4); std::memcpy(&py, pl + 0x18u, 4); std::memcpy(&pz, pl + 0x1cu, 4);
+            std::memcpy(&cx, ai + 0x14u, 4); std::memcpy(&cy, ai + 0x18u, 4); std::memcpy(&cz, ai + 0x1cu, 4);
+            const float dx = cx - px, dy = cy - py, dz = cz - pz;
+            if (dx * dx + dy * dy + dz * dz > (65.0f * 65.0f)) return true;
+        }
+#endif
+        ++t.car_controls;run_traffic(c,matrices,[&](PcRaceContext& ctx){traffic_car_control_47e780(ctx,work);},true);
+    }
     return true;
 }
 std::string native_race_traffic_status(const NativeRuntimeContext& c){

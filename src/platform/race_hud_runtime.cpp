@@ -93,14 +93,16 @@ void rebuild(NativeRuntimeContext& c,NativeRaceHudRuntime& o){
         const auto* races = c.start_mode.scene_owner_race_assets;
         mr[5] = (mission.record_83637c >= 0 && races) ? NativeRacesBlobBase + std::uint32_t(races->races_offset) + std::uint32_t(mission.record_83637c) * 0x44u : 0u;
         mr[6] = c.start_mode.selection_active_836374 ? 1u : 0u;
-        Bytes rec(o.event_records_799b30.data(), o.event_records_799b30.size());
-        for (std::uint32_t id = 0; id < 410u; ++id) {
-            const auto& s = c.event_state.slots[id]; const auto b = id * 0x3cu;
-            rec.put32(b, s.descriptor_token); rec.put32(b + 4, s.event_id); rec.put32(b + 8, s.work_token); rec.put32(b + 0xc, s.display_scene);
-            rec.put32(b + 0x10, s.init_callback); rec.put32(b + 0x14, s.ctrl_callback); rec.put32(b + 0x18, s.disp_callback); rec.put32(b + 0x1c, s.shadow_callback);
-            rec.put32(b + 0x20, s.dest_callback); rec.put32(b + 0x24, s.aux24); rec.put32(b + 0x28, s.aux28); rec.put32(b + 0x2c, s.close_guard);
-            rec.put32(b + 0x30, s.function_id); rec.put32(b + 0x34, s.aux34); rec.put32(b + 0x38, s.aux38);
+        auto* rec_raw = o.event_records_799b30.data();
+        auto sync_slot = [&](std::uint32_t id) {
+            const auto& s = c.event_state.slots[id];
+            std::memcpy(rec_raw + id * 0x3cu + 8u, &s.work_token, 4);
             o.event_flags_79fb48[id] = s.flags;
+        };
+        for (std::uint32_t id = 8u; id < 32u; ++id) sync_slot(id);
+        sync_slot(385u);
+        if (c.game_mode.game_variant == 2u) {
+            for (std::uint32_t id = 32u; id < 308u; ++id) sync_slot(id);
         }
         return;
     }

@@ -296,6 +296,61 @@ void log_message(const char* fmt, ...) {
 static thread_local std::uint32_t s_active_res_id = RES_ID_NONE;
 static thread_local std::uint32_t s_active_obj_id = 0;
 
+// Fixed-size table for top-level x86rt calls (Core 1, zero heap allocation).
+struct TrSlot {
+    std::uint32_t pc{0};
+    std::uint32_t calls{0};
+    std::uint64_t total_us{0};
+};
+static constexpr std::size_t kTrSlots = 256;
+static TrSlot s_tr_slots[kTrSlots]{};
+static std::uint64_t s_tr_total_us = 0;
+
+void tr_accum(std::uint32_t pc, std::uint32_t us) {
+    if (!g_sd_logs_enabled) return;
+    s_tr_total_us += us;
+    std::size_t idx = (pc ^ (pc >> 9)) & (kTrSlots - 1);
+    for (std::size_t probe = 0; probe < kTrSlots; ++probe) {
+        auto& slot = s_tr_slots[(idx + probe) & (kTrSlots - 1)];
+        if (slot.pc == pc || slot.pc == 0) {
+            slot.pc = pc;
+            slot.calls += 1;
+            slot.total_us += us;
+            return;
+        }
+    }
+}
+
+static std::string format_and_reset_tr_top10(double frames) {
+    TrSlot top[kTrSlots];
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < kTrSlots; ++i) {
+        if (s_tr_slots[i].pc != 0) {
+            top[n++] = s_tr_slots[i];
+            s_tr_slots[i] = {};
+        }
+    }
+    const std::uint64_t total_us = s_tr_total_us;
+    s_tr_total_us = 0;
+    if (n == 0) return "    (sin llamadas x86rt en esta ventana)\n";
+    std::sort(top, top + n, [](const TrSlot& a, const TrSlot& b) { return a.total_us > b.total_us; });
+    std::string out;
+    char line[128];
+    std::snprintf(line, sizeof(line), "    Total x86rt: %.2f ms/frame (%zu funciones)\n",
+                  (double(total_us) / 1000.0) / frames, n);
+    out += line;
+    const std::size_t limit = n < 10 ? n : 10;
+    for (std::size_t i = 0; i < limit; ++i) {
+        const double ms_f = (double(top[i].total_us) / 1000.0) / frames;
+        const double calls_f = double(top[i].calls) / frames;
+        const double pct = total_us ? (100.0 * double(top[i].total_us) / double(total_us)) : 0.0;
+        std::snprintf(line, sizeof(line), "    #%zu 0x%06X : %5.2f ms/f (%5.1f%%) | %5.1f calls/f\n",
+                      i + 1, top[i].pc, ms_f, pct, calls_f);
+        out += line;
+    }
+    return out;
+}
+
 void set_active_model(std::uint32_t resource_id, std::uint32_t object_id) {
     s_active_res_id = resource_id;
     s_active_obj_id = object_id;
@@ -1260,6 +1315,8 @@ void record_frame(double logic_ms, double walk_ms, double draw_sub_ms, double ui
         const double gpu_load_pct = std::min(100.0, 100.0 * gpu_submit_ms / std::max(0.1, total_frame_ms));
         const double mtris_per_sec = (double(avg_triangles) * fps) / 1000000.0;
 
+        std::string tr_top10_str = format_and_reset_tr_top10(double(frame_count));
+
         char buffer[4096];
         std::snprintf(buffer, sizeof(buffer),
             "--- [FRAME PROFILE (avg over 60 frames)] [%s] ---\n"
@@ -1270,6 +1327,7 @@ void record_frame(double logic_ms, double walk_ms, double draw_sub_ms, double ui
             "  - GPU PowerVR (%d MHz): %.1f%% est. (Swap Core0: %.2f ms | %.1fK tris/frame | %.2f Mtris/s)\n"
             "[CPU Timers]:\n"
             "  - Logic/Physics: %.1f ms\n"
+            "  - x86rt Top 10 (Core 1):\n%s"
             "  - Scene Traversal (walk_404d10): %.1f ms\n"
             "  - Draw Submission (vitaGL/D3D9): %.1f ms\n"
             "    * Vertex Packing / Copy : %.2f ms\n"
@@ -1307,7 +1365,7 @@ void record_frame(double logic_ms, double walk_ms, double draw_sub_ms, double ui
             fps, race_avg_fps, (s_race_windows > 0 ? s_race_min_fps : fps), (s_race_windows > 0 ? s_race_max_fps : fps), total_frame_ms,
             arm_mhz, cpu_avg_pct, core0_pct, core1_pct, core2_pct,
             gpu_mhz, gpu_load_pct, core0_swap_ms, double(avg_triangles) / 1000.0, mtris_per_sec,
-            avg_logic, avg_walk, avg_draw_sub,
+            avg_logic, tr_top10_str.c_str(), avg_walk, avg_draw_sub,
             avg_copy_pack, avg_state_setup, avg_tex_bind, avg_draw_elem, avg_draw_arr,
             avg_dip_overhead, avg_gl_clear, avg_pc_flush, avg_display_cb, avg_scene_other,
             avg_ui_2d,

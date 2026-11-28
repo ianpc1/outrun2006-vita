@@ -80,6 +80,9 @@ void restore_41b7a0(D& d){
 // 486450 tire_mark_disp.
 void tire_mark_disp_486450(D& d){
     P& p=d.p;
+#if defined(OR2_VITA) || defined(__VITA__) || defined(__psp2__)
+    if(!p.u(0x64fe24u)&&!p.u(0x64fe38u)&&!p.u(0x64fe4cu))return;
+#endif
     (void)p.u(0x95af0cu);                                 // 40ECB0 (result unused)
     for(std::uint32_t k=0;k<4;++k){
         d.d.set_texture_stage_state(k,1,1);d.d.set_texture_stage_state(k,2,0);d.d.set_texture_stage_state(k,3,2);
@@ -236,36 +239,39 @@ std::uint32_t draw_419dc0(D& d,std::uint32_t buffer,std::uint32_t src){
     if(std::int32_t(n)>=0x200){n=0x200;}
 #endif
     const X m0=p.x(M),m4=p.x(M+4),m10=p.x(M+0x10),m14=p.x(M+0x14),m20=p.x(M+0x20),m24=p.x(M+0x24),src_sz=p.x(src+0x44);
-    for(std::uint32_t k=0,list=0x8d1318u,ecx=0x8a92f4u;k<n;++k,list+=0x14,ecx+=0x90){
+    std::uint8_t* const vbuf = n ? p.m.at(0x8a92f0u, std::size_t(n) * 0x90u, true) : nullptr;
+    auto put_vert=[&](std::uint8_t* dst,float x,float y,float z,std::uint32_t col,std::uint32_t u,std::uint32_t v){
+        std::memcpy(dst+0,&x,4);std::memcpy(dst+4,&y,4);std::memcpy(dst+8,&z,4);
+        std::memcpy(dst+12,&col,4);std::memcpy(dst+16,&u,4);std::memcpy(dst+20,&v,4);};
+    for(std::uint32_t k=0,list=0x8d1318u;k<n;++k,list+=0x14){
         const std::uint32_t q=p.u(list);
         const X s=p.x(q+0x20)*src_sz;
         const float a=st(m0*s),b=st(m10*s);
         const float c=st(m20*s),dd=st(m4*s),e=st(m14*s);
         const X f=s*m24;
-        auto vert=[&](std::uint32_t at,float x,float y,float z,std::uint32_t col,std::uint32_t u,std::uint32_t v){
-            p.putf(at,x);p.putf(at+4,y);p.putf(at+8,z);p.put(at+0xc,col);p.put(at+0x10,u);p.put(at+0x14,v);};
-        // vertex 0 (ecx-4)
+        std::uint8_t* const vb = vbuf + std::size_t(k) * 0x90u;
+        // vertex 0
         {const float xa=st(p.x(q+4)-X(a)),ya=st(p.x(q+8)-X(b));
          const X zc=p.x(q+0xc)-X(c);const X x1=X(xa)-X(dd),y1=X(ya)-X(e);
          const float z1=st(zc-f);
-         vert(ecx-4,st(x1),st(y1),z1,p.u(q+0x24),p.u(q+0x34),p.u(q+0x38));}
-        // vertices 1 and 4 (ecx+14, ecx+5C)
+         put_vert(vb+0x00,st(x1),st(y1),z1,p.u(q+0x24),p.u(q+0x34),p.u(q+0x38));}
+        // vertices 1 and 4
         {const float xa=st(p.x(q+4)-X(a)),ya=st(p.x(q+8)-X(b));
          const X zc=p.x(q+0xc)-X(c);const X x2=X(dd)+X(xa),y2=X(e)+X(ya);
          const float z2=st(f+zc);
-         vert(ecx+0x14,st(x2),st(y2),z2,p.u(q+0x28),p.u(q+0x34),p.u(q+0x40));
-         vert(ecx+0x5c,st(x2),st(y2),z2,p.u(q+0x28),p.u(q+0x34),p.u(q+0x40));}
-        // vertices 2 and 3 (ecx+2C, ecx+44)
+         put_vert(vb+0x18,st(x2),st(y2),z2,p.u(q+0x28),p.u(q+0x34),p.u(q+0x40));
+         put_vert(vb+0x60,st(x2),st(y2),z2,p.u(q+0x28),p.u(q+0x34),p.u(q+0x40));}
+        // vertices 2 and 3
         {const float xa=st(X(a)+p.x(q+4)),ya=st(X(b)+p.x(q+8));
          const X zc=X(c)+p.x(q+0xc);const X x3=X(xa)-X(dd),y3=X(ya)-X(e);
          const float z3=st(zc-f);
-         vert(ecx+0x2c,st(x3),st(y3),z3,p.u(q+0x2c),p.u(q+0x3c),p.u(q+0x38));
-         vert(ecx+0x44,st(x3),st(y3),z3,p.u(q+0x2c),p.u(q+0x3c),p.u(q+0x38));}
-        // vertex 5 (ecx+74)
+         put_vert(vb+0x30,st(x3),st(y3),z3,p.u(q+0x2c),p.u(q+0x3c),p.u(q+0x38));
+         put_vert(vb+0x48,st(x3),st(y3),z3,p.u(q+0x2c),p.u(q+0x3c),p.u(q+0x38));}
+        // vertex 5
         {const float xa=st(X(a)+p.x(q+4)),ya=st(X(b)+p.x(q+8));
          const float zc=st(X(c)+p.x(q+0xc));const X x5=X(dd)+X(xa),y5=X(e)+X(ya);
          const float z5=st(f+X(zc));
-         vert(ecx+0x74,st(x5),st(y5),z5,p.u(q+0x30),p.u(q+0x3c),p.u(q+0x40));}
+         put_vert(vb+0x78,st(x5),st(y5),z5,p.u(q+0x30),p.u(q+0x3c),p.u(q+0x40));}
     }
     p.pop();
     if(n)d.draw(4,n*2u,0x8a92f0u,0x18,n*6u);

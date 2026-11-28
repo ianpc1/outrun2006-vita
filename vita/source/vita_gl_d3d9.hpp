@@ -56,6 +56,7 @@ public:
     void set_vertex_declaration(std::uint32_t declaration) override;
     void set_vertex_shader(std::uint32_t shader) override;
     void set_pixel_shader(std::uint32_t shader) override;
+    void set_pixel_shader_constant_f(std::uint32_t, const float*, std::uint32_t) override {}
     void set_render_target(std::uint32_t index, std::uint32_t surface) override;
     void set_depth_stencil_surface(std::uint32_t surface) override;
     void set_viewport(const std::uint32_t v[6]) override;

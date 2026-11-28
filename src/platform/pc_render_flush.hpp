@@ -89,7 +89,7 @@ public:
     // The last combiner blocks 40B200 hashed and their Adler-32 (host cache,
     // no PC state: the draws alternate between a few blocks).
     struct PsBlock { std::array<std::uint8_t,0x108> block{}; std::uint32_t hash{}; bool valid{}; };
-    std::array<PsBlock,8> ps_blocks{};std::uint32_t ps_block_next{};
+    std::array<PsBlock,32> ps_blocks{};std::uint32_t ps_block_next{};
 private:
     // Index in `ranges` of each named range (constructor order).
     enum : std::size_t { RangePass=0,RangeMaterial=1,RangePixel=3,RangeAnimation=4,RangeReflection=5,RangeShader=6,

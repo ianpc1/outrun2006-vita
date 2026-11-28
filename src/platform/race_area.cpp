@@ -107,7 +107,7 @@ const PcRaceMemory::Region* PcRaceMemory::find(std::uint32_t a,std::size_t n) co
     const auto& pieces_=cache_[table_].pieces;
     auto fill_tlb=[&](const Piece& p,const Region& r){
         if(p.hi<=0xffffffffull&&(!has_overlays||hi<=overlay_lo_||lo>=overlay_hi_)){
-            auto& e=tlb_[(a>>10)&63u];
+            auto& e=tlb_[(a>>10)&255u];
             e.lo=std::uint32_t(p.lo);e.hi=std::uint32_t(p.hi);
             e.base=r.base;e.writable=r.writable?1u:0u;e.data=r.data;
         }
